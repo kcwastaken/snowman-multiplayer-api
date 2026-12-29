@@ -54,6 +54,26 @@ io.on('connection', (socket) => {
         }
     });
 
+    // A player whose connection dropped comes back to the same room
+    socket.on('rejoin_room', (data, reply) => {
+        if (typeof reply !== 'function' || !data || !data.roomId) return;
+        let room = rooms[data.roomId];
+        // if the server restarted, the host brings the room back
+        if (!room && data.isHost) room = rooms[data.roomId] = { host: socket.id, password: data.password };
+        if (!room || room.password !== data.password) return reply({ ok: false });
+        if (data.isHost) {
+            room.host = socket.id;
+            clearTimeout(room.closing);
+        }
+        socket.join(data.roomId);
+        reply({ ok: true, race: room.race || null });
+    });
+
+    socket.on('request_state', (data) => {
+        const room = rooms[data.roomId];
+        if (room) socket.to(room.host).emit('request_world_state');
+    });
+
     // --- 2. GAME SYNCING (The Switchboard) ---
     // When one player moves a snowball or prop, broadcast it to the room
     socket.on('sync_object', (data) => {
@@ -67,6 +87,7 @@ io.on('connection', (socket) => {
 
     // --- 3. MINI-GAME LOGIC ---
     socket.on('start_game', (data) => {
+        if (rooms[data.roomId] && data.mode === 'race') rooms[data.roomId].race = data;
         io.to(data.roomId).emit('start_game', data);
         console.log(`Room ${data.roomId} started mode: ${data.mode}`);
     });
@@ -76,6 +97,7 @@ io.on('connection', (socket) => {
     });
 
     socket.on('return_to_lobby', (data) => {
+        if (rooms[data.roomId]) delete rooms[data.roomId].race;
         io.to(data.roomId).emit('reset_lobby');
     });
 
@@ -85,7 +107,9 @@ io.on('connection', (socket) => {
         for (const roomId of socket.rooms) {
             if (roomId === socket.id) continue;
             socket.to(roomId).emit('player_left', socket.id);
-            if (rooms[roomId] && rooms[roomId].host === socket.id) delete rooms[roomId];
+            // give a dropped host two minutes to come back before closing the room
+            const room = rooms[roomId];
+            if (room && room.host === socket.id) room.closing = setTimeout(() => delete rooms[roomId], 120000);
         }
     });
 
