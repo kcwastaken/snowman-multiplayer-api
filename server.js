@@ -80,9 +80,17 @@ io.on('connection', (socket) => {
     });
 
     // --- 4. DISCONNECTION ---
+    // 'disconnecting' still knows which rooms the player was in
+    socket.on('disconnecting', () => {
+        for (const roomId of socket.rooms) {
+            if (roomId === socket.id) continue;
+            socket.to(roomId).emit('player_left', socket.id);
+            if (rooms[roomId] && rooms[roomId].host === socket.id) delete rooms[roomId];
+        }
+    });
+
     socket.on('disconnect', () => {
         console.log(`Player disconnected: ${socket.id}`);
-        // Optional: Add logic here to notify the other player if their partner leaves
     });
 });
 
